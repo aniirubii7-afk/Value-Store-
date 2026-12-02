@@ -259,20 +259,15 @@ load = async function(){
     del.textContent = 'Delete Worker';
     del.style.background = '#c0392b';
     del.onclick = ()=>run(async()=>{
-      const c = check(await db.from('worker_credit')
-        .select('id').eq('worker_id',w.id).limit(1));
-      const p = check(await db.from('worker_payments')
-        .select('id').eq('worker_id',w.id).limit(1));
-      if(c.length || p.length){
-        alert('Cannot delete worker with transaction history');
-        return;
-      }
-      if(!confirm('Delete '+w.name+'?'))return;
-      check(await db.from('workers')
-        .delete().eq('id',w.id).select().single());
-      await load();
-      msg('Worker deleted');
-    });
+  if(!confirm('Permanently delete '+w.name+' and all transaction history?'))return;
+
+  check(await db.rpc('delete_worker_safe',{
+    wid:w.id
+  }));
+
+  await load();
+  msg('Worker deleted successfully');
+});
     card.append(del);
   });
 };
