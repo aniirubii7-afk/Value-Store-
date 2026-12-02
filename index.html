@@ -201,7 +201,82 @@ for(const x of p)line(history,'Payment: '+money(x.amount)+' | '+new Date(x.creat
 if(!workers.length)line(root,'No workers added yet');
 }
 db.auth.getSession().then(r=>show(check(r).session)).catch(e=>msg(e.message));
-</script>
+
+const oldLoad = load;
+
+load = async function(){
+  await oldLoad();
+  const workers = await allRows('workers');
+  const cards = el('records').querySelectorAll('article');
+
+  workers.forEach((w,i)=>{
+    const card = cards[i];
+    if(!card)return;
+
+    const edit = document.createElement('button');
+    edit.textContent = 'Edit Name';
+    edit.style.background = '#1976d2';
+    edit.onclick = ()=>run(async()=>{
+      const name = prompt('Worker name',w.name);
+      if(!name || !name.trim())return;
+      check(await db.from('workers')
+        .update({name:name.trim()})
+        .eq('id',w.id).select().single());
+      await load();
+      msg('Name updated');
+    });
+    card.append(edit);
+
+    const photo = document.createElement('button');
+    photo.textContent = 'Change Photo';
+    photo.style.background = '#1976d2';
+    photo.onclick = ()=>{
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/*';
+      input.onchange = ()=>run(async()=>{
+        const file = input.files[0];
+        if(!file)return;
+        if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>5000000)
+          throw Error('Use JPG, PNG or WebP under 5 MB');
+        const path = crypto.randomUUID();
+        check(await db.storage.from('worker-photos').upload(path,file));
+        const result = await db.from('workers')
+          .update({photo_url:path})
+          .eq('id',w.id).select().single();
+        if(result.error){
+          await db.storage.from('worker-photos').remove([path]);
+          throw result.error;
+        }
+        await load();
+        msg('Photo updated');
+      });
+      input.click();
+    };
+    card.append(photo);
+
+    const del = document.createElement('button');
+    del.textContent = 'Delete Worker';
+    del.style.background = '#c0392b';
+    del.onclick = ()=>run(async()=>{
+      const c = check(await db.from('worker_credit')
+        .select('id').eq('worker_id',w.id).limit(1));
+      const p = check(await db.from('worker_payments')
+        .select('id').eq('worker_id',w.id).limit(1));
+      if(c.length || p.length){
+        alert('Cannot delete worker with transaction history');
+        return;
+      }
+      if(!confirm('Delete '+w.name+'?'))return;
+      check(await db.from('workers')
+        .delete().eq('id',w.id).select().single());
+      await load();
+      msg('Worker deleted');
+    });
+    card.append(del);
+  });
+};
+  </script>
 </body>
   </html>
   
