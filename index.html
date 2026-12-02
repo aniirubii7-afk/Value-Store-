@@ -13,12 +13,25 @@ header{background:#123b59;color:white;padding:24px;text-align:center}
 main{max-width:600px;margin:auto;padding:15px}
 section,article{background:white;padding:18px;margin-bottom:15px;border-radius:14px;box-shadow:0 2px 8px #0001}
 input,select,button{width:100%;padding:13px;margin:6px 0;border:1px solid #ccd5df;border-radius:8px;font-size:16px}
-button{background:#087c53;color:white;border:0;font-weight:bold}
+button{background:#087c53;color:white;border:0;font-weight:bold;cursor:pointer}
 h2,h3{margin-top:0}
 img{width:75px;height:75px;object-fit:cover;border-radius:50%}
 .balance{color:#c0392b;font-size:23px;font-weight:bold}
 [hidden]{display:none!important}
 #message{white-space:pre-wrap;color:#a43b20}
+.worker-top{display:flex;align-items:center;gap:12px}
+.worker-info{flex:1;min-width:0;overflow-wrap:anywhere}
+.worker-info h3{margin:0 0 6px}
+.worker-info p{margin:0;color:#657585}
+.menu{position:relative;align-self:flex-start}
+.menu summary{list-style:none;cursor:pointer;font-size:28px;padding:0 12px}
+.menu summary::-webkit-details-marker{display:none}
+.menu-panel{position:absolute;right:0;top:38px;width:190px;background:white;padding:10px;border-radius:10px;box-shadow:0 3px 18px #0003;z-index:10}
+.menu-panel button{background:#edf2f7;color:#183047;text-align:left;font-size:14px}
+.menu-panel .delete{color:#c0392b}
+.whatsapp{background:#128c4a;margin-top:16px}
+button:disabled{opacity:.5;cursor:not-allowed}
+summary{cursor:pointer}
 </style>
 </head>
 <body>
@@ -28,21 +41,26 @@ MHLALENI | Worker Account
 </header>
 <main>
 <p id="message" role="status"></p>
+
 <section id="login">
 <h2>Private Login</h2>
 <input id="email" type="email" placeholder="Email address">
 <input id="password" type="password" placeholder="Password">
 <button onclick="signIn()">Login</button>
 </section>
+
 <div id="dashboard" hidden>
 <button onclick="signOut()">Logout</button>
+
 <section>
 <h3>Add Worker</h3>
 <input id="workerName" placeholder="Worker name">
+<input id="workerPhone" type="tel" placeholder="WhatsApp number (+268)">
 <label>Worker Photo</label>
 <input id="photo" type="file" accept="image/*">
 <button onclick="addWorker()">Save Worker</button>
 </section>
+
 <section>
 <h3>Add Udhaar</h3>
 <select id="creditWorker"></select>
@@ -50,102 +68,192 @@ MHLALENI | Worker Account
 <input id="price" type="number" min="0.01" step="0.01" placeholder="Price (E)">
 <button onclick="addCredit()">Save Udhaar</button>
 </section>
+
 <section>
 <h3>Receive Payment</h3>
 <select id="paymentWorker"></select>
 <input id="amount" type="number" min="0.01" step="0.01" placeholder="Payment (E)">
 <button onclick="addPayment()">Save Payment</button>
 </section>
+
 <h2>Worker Accounts</h2>
 <button onclick="run(load)">Refresh Records</button>
 <div id="records"></div>
 </div>
 </main>
+
 <script>
 const db = supabase.createClient(
 'https://ghphaenegjqnapotukld.supabase.co',
 'sb_publishable_PDznThZZcI3EG_hxUlHOqg_Q54yoUbK'
 );
+
 const el = id => document.getElementById(id);
 const owner = '1c4a8326-0d3e-4822-9a04-073b9ae6618c';
 const money = n => 'E'+Number(n||0).toFixed(2);
-function msg(t){el('message').textContent=t}
-function check(r){if(r.error)throw r.error;return r.data}
+
+function msg(t){
+el('message').textContent=t;
+}
+
+function check(r){
+if(r.error)throw r.error;
+return r.data;
+}
+
 let busy=false;
+
 async function run(fn){
 if(busy)return;
 busy=true;
 msg('');
-try{await fn()}catch(e){msg(e.message||'Something went wrong')}
-finally{busy=false}
+try{
+await fn();
+}catch(e){
+msg(e.message||'Something went wrong');
+window.scrollTo(0,0);
+}finally{
+busy=false;
 }
-function signIn(){run(async()=>{
+}
+
+function phoneNumber(value){
+let n=value.trim().replace(/[\s()-]/g,'');
+if(!n)return null;
+if(/^\d{8}$/.test(n))n='268'+n;
+else if(n.startsWith('+'))n=n.slice(1);
+else if(n.startsWith('00'))n=n.slice(2);
+
+if(!/^[1-9]\d{7,14}$/.test(n))
+throw Error('Enter valid WhatsApp number');
+
+if(n.startsWith('268') && n.length!==11)
+throw Error('Eswatini number must have 8 digits');
+
+return '+'+n;
+}
+
+function signIn(){
+run(async()=>{
 const data=check(await db.auth.signInWithPassword({
 email:el('email').value.trim(),
 password:el('password').value
 }));
 el('password').value='';
 await show(data.session);
-})}
+});
+}
+
 async function show(session){
 const allowed=session?.user?.id===owner;
 el('login').hidden=allowed;
 el('dashboard').hidden=!allowed;
-if(allowed)await load();
-else{
+
+if(allowed){
+await load();
+}else{
 el('records').replaceChildren();
 el('creditWorker').replaceChildren();
 el('paymentWorker').replaceChildren();
-if(session){await db.auth.signOut();msg('Access denied')}
+
+if(session){
+await db.auth.signOut();
+msg('Access denied');
 }
 }
-function signOut(){run(async()=>{
+}
+
+function signOut(){
+run(async()=>{
 check(await db.auth.signOut());
 await show(null);
-})}
-function addWorker(){run(async()=>{
-const name=el('workerName').value.trim();
-if(!name)throw Error('Enter worker name');
-let path=null;
-const file=el('photo').files[0];
-if(file){
+});
+}
+
+async function uploadPhoto(file){
 if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>5000000)
 throw Error('Use JPG, PNG or WebP under 5 MB');
-path=crypto.randomUUID();
+
+const path=crypto.randomUUID();
 check(await db.storage.from('worker-photos').upload(path,file));
+return path;
 }
-const result=await db.from('workers').insert({name,photo_url:path});
+
+function addWorker(){
+run(async()=>{
+const name=el('workerName').value.trim();
+const phone=phoneNumber(el('workerPhone').value);
+
+if(!name)throw Error('Enter worker name');
+
+let path=null;
+const file=el('photo').files[0];
+
+if(file)path=await uploadPhoto(file);
+
+const result=await db.from('workers').insert({
+name,
+phone,
+photo_url:path
+});
+
 if(result.error){
 if(path)await db.storage.from('worker-photos').remove([path]);
 throw result.error;
 }
+
 el('workerName').value='';
+el('workerPhone').value='';
 el('photo').value='';
+
 await load();
 msg('Worker saved');
-})}
-function addCredit(){run(async()=>{
+});
+}
+
+function addCredit(){
+run(async()=>{
 const worker_id=el('creditWorker').value;
 const product_name=el('product').value.trim();
 const price=Number(el('price').value);
+
 if(!worker_id||!product_name||!Number.isFinite(price)||price<=0)
 throw Error('Enter worker, product and valid price');
-check(await db.from('worker_credit').insert({worker_id,product_name,price}));
+
+check(await db.from('worker_credit').insert({
+worker_id,
+product_name,
+price
+}));
+
 el('product').value='';
 el('price').value='';
+
 await load();
 msg('Udhaar saved');
-})}
-function addPayment(){run(async()=>{
+});
+}
+
+function addPayment(){
+run(async()=>{
 const worker_id=el('paymentWorker').value;
 const amount=Number(el('amount').value);
+
 if(!worker_id||!Number.isFinite(amount)||amount<=0)
 throw Error('Enter worker and valid payment');
-check(await db.from('worker_payments').insert({worker_id,amount}));
+
+check(await db.from('worker_payments').insert({
+worker_id,
+amount
+}));
+
 el('amount').value='';
+
 await load();
 msg('Payment saved');
-})}
+});
+}
+
 function line(parent,text,tag='p',cls=''){
 const node=document.createElement(tag);
 node.textContent=text;
@@ -153,125 +261,274 @@ node.className=cls;
 parent.append(node);
 return node;
 }
+
+function makeButton(parent,text,action,cls=''){
+const b=document.createElement('button');
+b.textContent=text;
+b.className=cls;
+b.onclick=action;
+parent.append(b);
+return b;
+}
+
 async function allRows(table){
 let rows=[];
+
 for(let start=0;;start+=500){
-const batch=check(await db.from(table).select('*').order('id').range(start,start+499));
+const batch=check(await db.from(table)
+.select('*')
+.order('id')
+.range(start,start+499));
+
 rows.push(...batch);
 if(batch.length<500)return rows;
 }
 }
+
+function editName(w){
+run(async()=>{
+const name=prompt('Worker name',w.name);
+if(!name||!name.trim())return;
+
+check(await db.from('workers')
+.update({name:name.trim()})
+.eq('id',w.id)
+.select().single());
+
+await load();
+msg('Name updated');
+});
+}
+
+function editNumber(w){
+run(async()=>{
+const value=prompt('WhatsApp number',w.phone||'+268');
+if(value===null)return;
+
+const phone=phoneNumber(value);
+
+check(await db.from('workers')
+.update({phone})
+.eq('id',w.id)
+.select().single());
+
+await load();
+msg('Number updated');
+});
+}
+
+function changePhoto(w){
+const input=document.createElement('input');
+input.type='file';
+input.accept='image/*';
+
+input.onchange=()=>run(async()=>{
+const file=input.files[0];
+if(!file)return;
+
+const path=await uploadPhoto(file);
+
+const result=await db.from('workers')
+.update({photo_url:path})
+.eq('id',w.id)
+.select().single();
+
+if(result.error){
+await db.storage.from('worker-photos').remove([path]);
+throw result.error;
+}
+
+await load();
+msg('Photo updated');
+});
+
+input.click();
+}
+
+function deleteWorker(w){
+run(async()=>{
+if(!confirm('Permanently delete '+w.name+' and all transaction history?'))return;
+
+check(await db.rpc('delete_worker_safe',{
+wid:w.id
+}));
+
+await load();
+msg('Worker deleted successfully');
+});
+}
+
+function sendWhatsApp(w,total,paid){
+let phone;
+try{
+phone=phoneNumber(w.phone||'');
+}catch(e){
+alert(e.message);
+return;
+}
+
+if(!phone){
+alert('Please add worker WhatsApp number first');
+return;
+}
+
+const remaining=Math.round((total-paid)*100)/100;
+
+let status='Remaining Balance: '+money(remaining);
+
+if(remaining===0)
+status='Remaining Balance: E0.00\nYour account is fully paid.';
+
+if(remaining<0)
+status='Credit Balance: '+money(-remaining);
+
+const text=
+'VALUE STORE MHLALENI\n\n'+
+'Dear '+w.name+',\n\n'+
+'Your account statement:\n'+
+'Total Udhaar: '+money(total)+'\n'+
+'Total Paid: '+money(paid)+'\n'+
+status+'\n\n'+
+(remaining>0?'Please clear your remaining balance.\n\n':'')+
+'Thank you.\nValue Store Mhlaleni';
+
+window.location.href=
+'https://wa.me/'+phone.replace(/\D/g,'')+
+'?text='+encodeURIComponent(text);
+}
+
 async function load(){
 const [workers,credits,payments]=await Promise.all([
 allRows('workers'),
 allRows('worker_credit'),
 allRows('worker_payments')
 ]);
+
 for(const id of ['creditWorker','paymentWorker']){
 el(id).replaceChildren(new Option('Select worker',''));
-for(const w of workers)el(id).add(new Option(w.name,w.id));
+for(const w of workers)
+el(id).add(new Option(w.name,w.id));
 }
+
 const root=el('records');
 root.replaceChildren();
+
 for(const w of workers){
 const card=document.createElement('article');
 root.append(card);
+
+const top=document.createElement('div');
+top.className='worker-top';
+card.append(top);
+
 if(w.photo_url){
-const result=await db.storage.from('worker-photos').createSignedUrl(w.photo_url,300);
+const result=await db.storage.from('worker-photos')
+.createSignedUrl(w.photo_url,300);
+
 if(!result.error){
 const img=document.createElement('img');
 img.src=result.data.signedUrl;
 img.alt='Worker photo';
-card.append(img);
-}}
-line(card,w.name,'h3');
+top.append(img);
+}
+}
+
+const info=document.createElement('div');
+info.className='worker-info';
+top.append(info);
+
+line(info,w.name,'h3');
+line(info,w.phone||'No WhatsApp number');
+
+const menu=document.createElement('details');
+menu.className='menu';
+top.append(menu);
+
+const dots=line(menu,'⋮','summary');
+dots.setAttribute('aria-label','Worker settings');
+
+const panel=document.createElement('div');
+panel.className='menu-panel';
+menu.append(panel);
+
+makeButton(panel,'Edit Name',()=>{
+menu.open=false;
+editName(w);
+});
+
+makeButton(panel,'Change Photo',()=>{
+menu.open=false;
+changePhoto(w);
+});
+
+makeButton(panel,'Edit Number',()=>{
+menu.open=false;
+editNumber(w);
+});
+
+makeButton(panel,'Delete Worker',()=>{
+menu.open=false;
+deleteWorker(w);
+},'delete');
+
 const c=credits.filter(x=>x.worker_id===w.id);
 const p=payments.filter(x=>x.worker_id===w.id);
-const total=c.reduce((s,x)=>s+Math.round(Number(x.price)*100),0)/100;
-const paid=p.reduce((s,x)=>s+Math.round(Number(x.amount)*100),0)/100;
+
+const total=c.reduce((s,x)=>
+s+Math.round(Number(x.price)*100),0)/100;
+
+const paid=p.reduce((s,x)=>
+s+Math.round(Number(x.amount)*100),0)/100;
+
+const remaining=Math.round((total-paid)*100)/100;
+
 line(card,'Total Udhaar: '+money(total));
 line(card,'Total Paid: '+money(paid));
-line(card,'Remaining: '+money(total-paid),'p','balance');
+
+const balance=line(
+card,
+remaining<0
+?'Credit Balance: '+money(-remaining)
+:'Remaining: '+money(remaining),
+'p',
+'balance'
+);
+
+if(remaining<=0)balance.style.color='#087c53';
+
 const history=document.createElement('details');
 card.append(history);
+
 line(history,'Transaction History','summary');
-for(const x of c)line(history,x.product_name+' — '+money(x.price)+' | '+new Date(x.created_at).toLocaleDateString());
-for(const x of p)line(history,'Payment: '+money(x.amount)+' | '+new Date(x.created_at).toLocaleDateString());
+
+for(const x of c)
+line(history,x.product_name+' — '+money(x.price)+' | '+new Date(x.created_at).toLocaleDateString());
+
+for(const x of p)
+line(history,'Payment: '+money(x.amount)+' | '+new Date(x.created_at).toLocaleDateString());
+
+makeButton(
+card,
+'Send WhatsApp Message',
+()=>sendWhatsApp(w,total,paid),
+'whatsapp'
+);
 }
-if(!workers.length)line(root,'No workers added yet');
+
+if(!workers.length)
+line(root,'No workers added yet');
 }
-db.auth.getSession().then(r=>show(check(r).session)).catch(e=>msg(e.message));
 
-const oldLoad = load;
-
-load = async function(){
-  await oldLoad();
-  const workers = await allRows('workers');
-  const cards = el('records').querySelectorAll('article');
-
-  workers.forEach((w,i)=>{
-    const card = cards[i];
-    if(!card)return;
-
-    const edit = document.createElement('button');
-    edit.textContent = 'Edit Name';
-    edit.style.background = '#1976d2';
-    edit.onclick = ()=>run(async()=>{
-      const name = prompt('Worker name',w.name);
-      if(!name || !name.trim())return;
-      check(await db.from('workers')
-        .update({name:name.trim()})
-        .eq('id',w.id).select().single());
-      await load();
-      msg('Name updated');
-    });
-    card.append(edit);
-
-    const photo = document.createElement('button');
-    photo.textContent = 'Change Photo';
-    photo.style.background = '#1976d2';
-    photo.onclick = ()=>{
-      const input = document.createElement('input');
-      input.type = 'file';
-      input.accept = 'image/*';
-      input.onchange = ()=>run(async()=>{
-        const file = input.files[0];
-        if(!file)return;
-        if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>5000000)
-          throw Error('Use JPG, PNG or WebP under 5 MB');
-        const path = crypto.randomUUID();
-        check(await db.storage.from('worker-photos').upload(path,file));
-        const result = await db.from('workers')
-          .update({photo_url:path})
-          .eq('id',w.id).select().single();
-        if(result.error){
-          await db.storage.from('worker-photos').remove([path]);
-          throw result.error;
-        }
-        await load();
-        msg('Photo updated');
-      });
-      input.click();
-    };
-    card.append(photo);
-
-    const del = document.createElement('button');
-    del.textContent = 'Delete Worker';
-    del.style.background = '#c0392b';
-    del.onclick = ()=>run(async()=>{
-  if(!confirm('Permanently delete '+w.name+' and all transaction history?'))return;
-
-  check(await db.rpc('delete_worker_safe',{
-    wid:w.id
-  }));
-
-  await load();
-  msg('Worker deleted successfully');
+document.addEventListener('click',e=>{
+document.querySelectorAll('.menu[open]').forEach(m=>{
+if(!m.contains(e.target))m.open=false;
 });
-    card.append(del);
-  });
-};
-  </script>
+});
+
+db.auth.getSession()
+.then(r=>show(check(r).session))
+.catch(e=>msg(e.message));
+</script>
 </body>
   </html>
   
